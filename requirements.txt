@@ -3,3 +3,8 @@ pandas
 openpyxl
 python-docx
 pillow
+pdfplumber
+pypdf
+reportlab
+matplotlib
+altair

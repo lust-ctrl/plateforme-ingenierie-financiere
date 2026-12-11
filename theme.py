@@ -16,7 +16,7 @@ PALETTES = {
         champ="rgba(255,255,255,0.07)", texte="#EEEAE2", muet="#A3ACB8", trait="rgba(216,200,166,0.20)",
         accent="#6C9BE6", accent2="#D8C8A6", bouton="#2F63B8", ombre="0 10px 30px rgba(0,0,0,0.45)",
         survol="rgba(108,155,230,0.16)", op_sombre="1", op_clair="0",
-        graphique="invert(0.92) hue-rotate(180deg)"),
+        graphique="none"),
     "clair": dict(
         bg="#F4F0E8", barre="rgba(244,240,232,0.86)", surface="rgba(255,255,255,0.78)", surface2="rgba(255,255,255,0.98)",
         champ="rgba(16,24,38,0.05)", texte="#101826", muet="#586271", trait="rgba(16,24,38,0.15)",
@@ -111,6 +111,8 @@ table.tab tbody tr:hover td { background:var(--survol); }
 [data-testid="stAlert"] { background:var(--surf2) !important; border:1px solid var(--trait); border-left:4px solid var(--acc);
     border-radius:12px; box-shadow:var(--ombre); }
 [data-testid="stAlert"] *, [data-testid="stAlert"] p { color:var(--txt) !important; }
+[data-testid="stAlert"] [data-testid="stAlertContainer"], [data-testid="stAlertContainer"] > div { background:transparent !important; }
+[data-testid="stRadio"] [data-baseweb="radio"] > div:first-child { display:none !important; }
 [data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) { border-left-color:#3FA27A; }
 [data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) { border-left-color:#D9A441; }
 [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) { border-left-color:#D0605E; }
@@ -129,6 +131,15 @@ button[role="tab"][aria-selected="true"] p { color:var(--txt); font-weight:600; 
 input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"] {
     background:var(--champ) !important; color:var(--txt) !important; border-color:var(--trait) !important; border-radius:10px !important; }
 [data-baseweb="select"] * { color:var(--txt) !important; cursor:pointer; }
+[data-baseweb="select"] > div, [data-baseweb="select"] > div > div { background:var(--champ) !important; }
+[data-testid="stSelectbox"] [data-baseweb="select"] > div { background:var(--surf2) !important; border:1px solid var(--trait) !important; }
+[data-baseweb="select"] svg { fill:var(--txt) !important; }
+.react-aria-ComboBox > div { background:var(--surf2) !important; border:1px solid var(--trait) !important; border-radius:10px !important; }
+.react-aria-ComboBox input { background:transparent !important; color:var(--txt) !important; -webkit-text-fill-color:var(--txt) !important; }
+.react-aria-ComboBox button, .react-aria-ComboBox svg { color:var(--txt) !important; fill:var(--txt) !important; background:transparent !important; }
+[role="listbox"], .react-aria-ListBox, .react-aria-Popover { background:var(--surf2) !important; color:var(--txt) !important; border:1px solid var(--trait) !important; }
+[role="option"] { color:var(--txt) !important; }
+[role="option"]:hover, [role="option"][data-focused="true"] { background:var(--survol) !important; }
 div[data-baseweb="popover"], div[data-baseweb="popover"] ul, [data-baseweb="menu"] { background:var(--surf2) !important; color:var(--txt) !important; }
 div[data-baseweb="popover"] li:hover { background:var(--survol) !important; }
 [data-testid="stFileUploader"] section { background:var(--surf); backdrop-filter:blur(10px); border:1.5px dashed var(--acc2);

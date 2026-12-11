@@ -88,7 +88,9 @@ def sc_emprunt(S, H):
                 for col in ["Capital début", "Intérêt", "Amortissement", "Prime de remb.", "Flux total", "Capital fin"]:
                     aff[col] = aff[col].map(lambda v: fmt(v, 0))
                 couv_ap = None if not (rex and chf) else rex / (chf + N * c)
-                d = dict(emetteur=S["nom"], N=N, vn=VN, c=c, n=n, f=1, mode=mode, pe=1.0, prime=0.0, frais=frais,
+                d = dict(S=S, cible=cible, flux=df, chocs_num=pd.DataFrame({"Choc (pb)": [int(ch * 10000) for ch in chocs],
+                         "Prix (% du nominal)": [valeur(df, max(y + ch, 0), 1) / N * 100 for ch in chocs]}),
+                         emetteur=S["nom"], N=N, vn=VN, c=c, n=n, f=1, mode=mode, pe=1.0, prime=0.0, frais=frais,
                          y=y, tra=tra, tre=tre, vp_pct=vp / N * 100, dur=dur, dm=dm, conv=conv, interets=interets,
                          scen=scen, echeancier=aff, aut_ap=cp / (tp + N), end_ap=(dettes + N) / cp, couv_ap=couv_ap)
                 params = f"{fmt(N, 0)} MAD sur {n} ans, {mode.lower()}"
@@ -132,7 +134,7 @@ def sc_augmentation(S, H):
                                 fmt(nouv * Pe), "0", fmt((k + nouv) * prix_ex)],
                 "Il vend ses DPS": [f"{fmt(k / N * 100, 4)} %", f"{fmt(k / (N + n) * 100, 4)} %",
                                     "0", fmt(k * dps), fmt(k * prix_ex + k * dps)]})
-            d = dict(emetteur=S["nom"], N=N, n=n, P0=P0, Pe=Pe, vn=vn, parite=f"1 action nouvelle pour {b} ancienne(s)",
+            d = dict(S=S, emetteur=S["nom"], N=N, n=n, P0=P0, Pe=Pe, vn=vn, parite=f"1 action nouvelle pour {b} ancienne(s)",
                      montant=montant, aug_nominale=n * vn, prime=n * (Pe - vn), prix_ex=prix_ex, dps=dps, decote=dec,
                      dilution=dilution, tableau=tableau, compare=compare, aut_av=aut, aut_ap=aut_ap, cible=t, bpa_av=bpa_av)
             params = f"{fmt(montant, 0)} MAD, 1 pour {b}, décote de {fmt(dec * 100, 0)} %, autonomie visée {fmt(t * 100, 0)} %"
@@ -160,7 +162,7 @@ def sc_ipo(S, H):
                     "Avant": [fmt(N, 0), fmt(cp, 0), fmt(cp / tp * 100) + " %", fmt(dettes / cp * 100, 0) + " %", fmt(r["bpa_av"]), "100 %"],
                     "Après": [fmt(r["N_ap"], 0), fmt(r["cp_ap"], 0), fmt(r["aut_ap"] * 100) + " %", fmt(r["end_ap"] * 100, 0) + " %",
                               fmt(r["bpa_ap"]), fmt(r["existants"] * 100) + " %"]})
-                d = dict(emetteur=S["nom"], N=N, vn=vn, tableau=tableau, decote=dec, per_s=per_s, **r)
+                d = dict(S=S, emetteur=S["nom"], N=N, vn=vn, tableau=tableau, decote=dec, per_s=per_s, **r)
                 params = (f"prix {fmt(r['prix'])} MAD, décote {fmt(dec * 100, 0)} %, flottant {fmt(flot * 100, 0)} %, "
                           f"{fmt(prim * 100, 0)} % d'actions nouvelles")
                 out.append(_evaluer("ipo", d, params, r["net"]))
@@ -197,7 +199,7 @@ def sc_fa(A, T, H):
                 "Groupe après opération": [fmt(r["N_pf"], 0), fmt(r["rn_pf"], 0), fmt(r["bpa_pf"]), fmt(r["total"], 0),
                                            fmt(r["cp_tot"], 0), fmt(r["aut_pf"] * 100) + " %", fmt(r["end_pf"] * 100, 0) + " %",
                                            fmt(r["det_acq"] * 100) + " %"]})
-            d = dict(acq=A["nom"], cible=T["nom"], pct=1.0, prime=prime, cash=cash, tableau=tableau,
+            d = dict(S=A, acq=A["nom"], cible=T["nom"], pct=1.0, prime=prime, cash=cash, tableau=tableau,
                      per_s=H["per_s"], **r)
             params = f"prix {fmt(r['prix'], 0)} MAD, prime {fmt(prime * 100, 0)} %, {fmt(cash * 100, 0)} % en numéraire"
             out.append(_evaluer("fa", d, params, r["relution"]))
@@ -210,7 +212,7 @@ def analyser(N, N1, info, cible=None):
     T = base(cible[0], cible[1]) if cible else None
     m = diagnostic.metriques(N, N1, info)
     crit = diagnostic.criteres(m, diagnostic.SEUILS_DEFAUT)
-    diag = {op: diagnostic.score(crit[NOMS[op]]) for op in NOMS}
+    diag = {op: diagnostic.score(crit[op]) for op in NOMS}
     diag["fa"] = min(diag["fa"], 50.0)          # dépend d'une cible : jamais prioritaire sur le profil seul
     scenarios = {"emprunt": classer(sc_emprunt(S, H)), "augmentation": classer(sc_augmentation(S, H)),
                  "ipo": classer(sc_ipo(S, H)), "fa": classer(sc_fa(S, T, H))}
@@ -225,5 +227,50 @@ def analyser(N, N1, info, cible=None):
         raisons["fa"] = "aucun fichier de société cible chargé."
     cands = [(op, scs[0]) for op, scs in scenarios.items() if scs]
     cands.sort(key=lambda x: (x[1]["rang"], diag[x[0]], x[1]["score"]), reverse=True)
-    return dict(S=S, T=T, H=H, src=src, diag=diag, scenarios=scenarios, raisons=raisons,
-                reco=cands[0][0] if cands else None)
+    return dict(S=S, T=T, H=H, src=src, diag=diag, crit=crit, m=m, scenarios=scenarios, raisons=raisons,
+                reco=cands[0][0] if cands else None, cands=[c[0] for c in cands])
+
+
+def table_classement(res):
+    """Tableau du classement : les trois clés de tri, dans l'ordre où elles sont appliquées."""
+    rows = []
+    ordre = {op: i + 1 for i, op in enumerate(res["cands"])}
+    for op in NOMS:
+        scs = res["scenarios"][op]
+        if not scs:
+            rows.append({"Rang": "-", "Opération": NOMS[op], "1. Verdict du meilleur scénario": "Non applicable",
+                         "2. Score de diagnostic": f"{fmt(res['diag'][op], 0)} %", "3. Score du scénario": "-",
+                         "Scénarios évalués": 0})
+            continue
+        b = scs[0]
+        rows.append({"Rang": ordre[op], "Opération": NOMS[op], "1. Verdict du meilleur scénario": b["avis"]["verdict"],
+                     "2. Score de diagnostic": f"{fmt(res['diag'][op], 0)} %",
+                     "3. Score du scénario": f"{b['avis']['n_ok']} / {b['avis']['n_eval']} = {fmt(b['score'] * 100, 0)} %",
+                     "Scénarios évalués": len(scs)})
+    t = pd.DataFrame(rows)
+    return t.sort_values("Rang", key=lambda c: c.map(lambda v: 99 if v == "-" else v)).reset_index(drop=True)
+
+
+def phrase_classement(res):
+    """Explication en une phrase du choix de l'opération recommandée."""
+    if not res["reco"]:
+        return "Aucune opération n'est applicable avec les documents chargés."
+    c = res["cands"]
+    top = c[0]
+    b = res["scenarios"][top][0]
+    txt = (f"{NOMS[top]} est classée première : son meilleur scénario obtient le verdict « {b['avis']['verdict']} » "
+           f"({b['avis']['n_ok']} critères satisfaits sur {b['avis']['n_eval']}) et son profil de diagnostic est de {fmt(res['diag'][top], 0)} %.")
+    if len(c) > 1:
+        s = res["scenarios"][c[1]][0]
+        if s["rang"] == b["rang"]:
+            if abs(res["diag"][c[1]] - res["diag"][top]) > 1e-9:
+                txt += (f" {NOMS[c[1]]} obtient le même verdict : le départage se fait sur le score de diagnostic "
+                        f"({fmt(res['diag'][top], 0)} % contre {fmt(res['diag'][c[1]], 0)} %).")
+            elif abs(s["score"] - b["score"]) > 1e-9:
+                txt += f" {NOMS[c[1]]} est à égalité sur le diagnostic : le départage se fait sur le score du scénario."
+            else:
+                txt += (f" {NOMS[c[1]]} est à égalité complète (verdict, diagnostic et score du scénario) : les deux opérations "
+                        f"sont pertinentes et le choix dépend de l'objectif de la société (dette ou ouverture du capital).")
+        else:
+            txt += f" {NOMS[c[1]]} vient ensuite avec un verdict moins favorable (« {s['avis']['verdict']} »)."
+    return txt

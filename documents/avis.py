@@ -1,3 +1,5 @@
+"""Avis et recommandation sur un scénario : chaque critère est affiché avec sa règle, sa valeur et son poids."""
+import pandas as pd
 import streamlit as st
 
 
@@ -9,185 +11,179 @@ def pct(x, d=1):
     return fmt(x * 100, d) + " %"
 
 
-def _compiler(cible_txt, criteres, extra=""):
-    evalues = [c for c in criteres if c[0] is not None]
-    forces = [c[2] for c in evalues if c[0]]
-    vigilances = [c[3] for c in evalues if not c[0]]
-    recos = [c[4] for c in evalues if not c[0]]
-    bloquants_ko = [c for c in evalues if not c[0] and c[1]]
-    verdict = "Réservé" if bloquants_ko else "Favorable sous conditions" if vigilances else "Favorable"
-    synthese = (f"Sur la base des états de synthèse et des paramètres retenus, {len(forces)} critère(s) d'analyse sur "
-                f"{len(evalues)} sont satisfaits"
-                + (f", dont {len(bloquants_ko)} critère(s) déterminant(s) non satisfait(s)." if bloquants_ko else "."))
+def K(libelle, regle, valeur, seuil, ok, bloquant, fort, vigil, reco):
+    return dict(libelle=libelle, regle=regle, valeur=valeur, seuil=seuil, ok=ok, bloquant=bloquant,
+                fort=fort, vigil=vigil, reco=reco)
+
+
+def _compiler(criteres, synthese, objet):
+    ev = [c for c in criteres if c["ok"] is not None]
+    forces = [c["fort"] for c in ev if c["ok"]]
+    vig = [c["vigil"] for c in ev if not c["ok"]]
+    recos = [c["reco"] for c in ev if not c["ok"]]
+    bl = [c for c in ev if not c["ok"] and c["bloquant"]]
+    verdict = "Réservé" if bl else "Favorable sous conditions" if vig else "Favorable"
+    n_ok, n_ev = len(forces), len(ev)
     if verdict == "Favorable":
-        reco = (f"Nous recommandons de procéder à {cible_txt} selon les paramètres simulés, sous réserve de "
-                f"l'obtention des autorisations sociales et du visa de l'AMMC.")
+        reco = f"Nous recommandons de retenir ce scénario : {objet}. Les {n_ev} critères évalués sont satisfaits."
     elif verdict == "Favorable sous conditions":
-        reco = (f"Nous recommandons de procéder à {cible_txt} sous réserve de traiter les points de vigilance "
-                f"ci-dessous avant le lancement, puis d'obtenir les autorisations sociales et le visa de l'AMMC.")
+        reco = (f"Nous recommandons ce scénario sous réserve de lever les points de vigilance ({len(vig)} sur {n_ev} critères) : "
+                + " ".join(recos))
     else:
-        reco = (f"Nous recommandons de ne pas lancer {cible_txt} en l'état : au moins un critère déterminant "
-                f"n'est pas satisfait. Les ajustements ci-dessous doivent être étudiés avant toute nouvelle simulation.")
-    if extra:
-        reco += " " + extra
-    return dict(verdict=verdict, synthese=synthese, recommandation=reco, forces=forces,
-                vigilances=vigilances, recos=recos)
+        reco = ("Nous ne recommandons pas ce scénario en l'état : " + " ".join(c["vigil"] for c in bl)
+                + " Il convient de le réajuster ou de retenir un autre scénario.")
+    return dict(verdict=verdict, synthese=synthese, recommandation=reco, forces=forces, vigilances=vig, recos=recos,
+                criteres=criteres, n_ok=n_ok, n_eval=n_ev, score=(n_ok / n_ev if n_ev else 0.0),
+                nb_bloquants=len(bl))
 
 
 def _emprunt(d):
     marge = d["tre"] - d["y"]
-    C = [
-        (d["aut_ap"] >= 0.25, True,
-         f"L'autonomie financière reste à {pct(d['aut_ap'])} après l'émission.",
-         f"L'autonomie financière tombe à {pct(d['aut_ap'])} après l'émission, sous le seuil d'analyse de 25 %.",
-         "Réduire le montant de l'émission ou renforcer les fonds propres (augmentation de capital, mise en réserve)."),
-        (None if d["couv_ap"] is None else d["couv_ap"] >= 2.5, True,
-         f"La couverture des charges financières reste confortable après l'émission ({fmt(d['couv_ap'] or 0)} x).",
-         f"La couverture des charges financières tombe à {fmt(d['couv_ap'] or 0)} x, sous le seuil d'analyse de 2,5.",
-         "Allonger la durée, réduire le montant ou négocier un taux plus bas pour alléger la charge d'intérêts."),
-        (d["end_ap"] <= 1.5, True,
-         f"L'endettement reste maîtrisé après l'émission ({pct(d['end_ap'], 0)} des capitaux propres).",
-         f"L'endettement atteint {pct(d['end_ap'], 0)} des capitaux propres après l'émission, au-delà du seuil de 150 %.",
-         "Abaisser l'endettement visé et compléter le financement par des fonds propres."),
-        (marge <= 0.0025, False,
-         f"Le coût effectif ({pct(d['tre'], 3)}) est aligné sur le taux de marché (écart de {fmt(marge * 1e4, 0)} pb).",
-         f"Le coût effectif ({pct(d['tre'], 3)}) dépasse le taux de marché de {fmt(marge * 1e4, 0)} pb.",
-         "Négocier le taux facial ou les frais d'émission avec l'arrangeur."),
-        (d["dm"] <= 7, False,
-         f"La sensibilité aux taux reste modérée ({fmt(d['dm'])}).",
-         f"La sensibilité aux taux est élevée ({fmt(d['dm'])}) : une hausse de 100 pb ferait baisser le prix d'environ {fmt(d['dm'])} %.",
-         "Raccourcir la durée ou choisir un amortissement progressif pour réduire la duration."),
-        (d["frais"] <= 0.01, False,
-         f"Les frais d'émission ({pct(d['frais'])}) restent faibles.",
-         f"Les frais d'émission ({pct(d['frais'])}) sont élevés.",
-         "Mettre en concurrence les intermédiaires pour réduire les frais."),
-    ]
-    return _compiler("l'émission obligataire", C)
+    couv = d["couv_ap"]
+    C = [K("Autonomie après émission", "Capitaux propres / (total passif + émission) ≥ 25 %", pct(d["aut_ap"]), "≥ 25 %",
+           d["aut_ap"] >= 0.25, True,
+           f"L'autonomie financière resterait à {pct(d['aut_ap'])}, au-dessus du plancher de 25 %.",
+           f"L'autonomie financière tomberait à {pct(d['aut_ap'])}, sous le plancher de 25 %.",
+           "Réduire le montant émis ou renforcer les fonds propres."),
+         K("Couverture des intérêts après émission", "REX / (charges financières + intérêts nouveaux) ≥ 2,5 x",
+           "non calculable" if couv is None else f"{fmt(couv)} x", "≥ 2,5 x", None if couv is None else couv >= 2.5, True,
+           f"La couverture des intérêts resterait à {fmt(couv or 0)} x.",
+           f"La couverture des intérêts passerait à {fmt(couv or 0)} x, sous 2,5 x.",
+           "Allonger la maturité ou choisir un amortissement différé pour alléger le service de la dette."),
+         K("Endettement après émission", "(Dettes + émission) / capitaux propres ≤ 150 %", pct(d["end_ap"], 0), "≤ 150 %",
+           d["end_ap"] <= 1.5, True,
+           f"L'endettement serait de {pct(d['end_ap'], 0)} des capitaux propres.",
+           f"L'endettement atteindrait {pct(d['end_ap'], 0)} des capitaux propres, au-delà de 150 %.",
+           "Réduire le montant de l'émission."),
+         K("Coût effectif vs marché", "Taux de rendement à l'émission − taux de marché ≤ 25 pb",
+           f"{pct(d['tre'], 3)} contre {pct(d['y'], 3)} ({fmt(marge * 1e4, 0)} pb)", "≤ 25 pb", marge <= 0.0025, False,
+           f"Le coût effectif ({pct(d['tre'], 3)}) reste proche du taux de marché.",
+           f"Le coût effectif ({pct(d['tre'], 3)}) dépasse le taux de marché de {fmt(marge * 1e4, 0)} pb.",
+           "Négocier le spread ou réduire les frais d'émission."),
+         K("Sensibilité aux taux", "Duration modifiée ≤ 7", fmt(d["dm"]), "≤ 7", d["dm"] <= 7, False,
+           f"La sensibilité aux taux est modérée (duration modifiée {fmt(d['dm'])}).",
+           f"La duration modifiée de {fmt(d['dm'])} expose l'émission aux variations de taux.",
+           "Privilégier un amortissement progressif pour réduire la duration."),
+         K("Frais d'émission", "Frais / montant ≤ 1 %", pct(d["frais"]), "≤ 1 %", d["frais"] <= 0.01, False,
+           f"Les frais d'émission ({pct(d['frais'])}) sont modestes.", f"Les frais d'émission ({pct(d['frais'])}) sont élevés.",
+           "Mettre en concurrence les conseils et le syndicat de placement.")]
+    obj = f"émission de {fmt(d['N'], 0)} MAD sur {d['n']} ans ({d['mode'].lower()})"
+    syn = (f"L'émission de {fmt(d['N'], 0)} MAD sur {d['n']} ans ({d['mode'].lower()}) au taux facial de {pct(d['c'], 2)} revient à "
+           f"un coût effectif de {pct(d['tre'], 3)} et une duration de {fmt(d['dur'])} ans.")
+    return _compiler(C, syn, obj)
 
 
 def _augmentation(d):
-    C = [
-        (d["aut_ap"] > d["aut_av"], True,
-         f"L'opération améliore l'autonomie financière, de {pct(d['aut_av'])} à {pct(d['aut_ap'])}.",
-         "L'opération n'améliore pas l'autonomie financière.",
-         "Revoir le montant levé ou le prix d'émission."),
-        (d["aut_ap"] >= d["cible"] * 0.98, False,
-         f"L'objectif d'autonomie de {pct(d['cible'], 0)} est atteint ({pct(d['aut_ap'])}).",
-         f"L'objectif d'autonomie de {pct(d['cible'], 0)} n'est pas atteint ({pct(d['aut_ap'])}).",
-         "Augmenter le nombre d'actions nouvelles ou réduire la décote pour lever un montant plus élevé."),
-        (d["decote"] <= 0.30, True,
-         f"La décote d'émission ({pct(d['decote'])}) reste dans une fourchette admissible.",
-         f"La décote d'émission ({pct(d['decote'])}) est excessive : elle transfère de la valeur aux souscripteurs.",
-         "Relever le prix d'émission pour ramener la décote sous 30 %."),
-        (d["decote"] <= 0.20, False,
-         f"La décote d'émission ({pct(d['decote'])}) est usuelle.",
-         f"La décote d'émission ({pct(d['decote'])}) dépasse 20 % et accentue la perte de valeur des non-souscripteurs.",
-         "Réduire la décote ou prévoir un mécanisme de souscription à titre réductible."),
-        (d["dilution"] <= 0.25, False,
-         f"La dilution des actionnaires qui ne souscrivent pas ({pct(d['dilution'])}) reste limitée.",
-         f"La dilution des actionnaires qui ne souscrivent pas ({pct(d['dilution'])}) est importante.",
-         "Échelonner l'opération ou en réduire la taille."),
-    ]
-    extra = (f"Pour préserver le bénéfice par action, les fonds levés doivent générer un rendement annuel d'au moins "
-             f"{pct(d['bpa_av'] / d['Pe'])} de leur montant.")
-    return _compiler("l'augmentation de capital", C, extra)
+    C = [K("Renforcement de l'autonomie", "Autonomie après > autonomie avant", f"{pct(d['aut_av'])} → {pct(d['aut_ap'])}", "hausse",
+           d["aut_ap"] > d["aut_av"], True,
+           f"L'autonomie progresse de {pct(d['aut_av'])} à {pct(d['aut_ap'])}.", "L'autonomie ne progresse pas.",
+           "Augmenter le montant de l'opération."),
+         K("Objectif d'autonomie atteint", "Autonomie après ≥ 98 % de la cible", f"{pct(d['aut_ap'])} pour une cible de {pct(d['cible'], 0)}",
+           f"≥ {pct(d['cible'] * 0.98)}", d["aut_ap"] >= d["cible"] * 0.98, False,
+           f"La cible d'autonomie de {pct(d['cible'], 0)} est atteinte.", "La cible d'autonomie n'est pas atteinte.",
+           "Relever le montant levé."),
+         K("Décote maximale admissible", "Décote sur le cours ≤ 30 %", pct(d["decote"]), "≤ 30 %", d["decote"] <= 0.30, True,
+           f"La décote de {pct(d['decote'])} est admissible.", f"La décote de {pct(d['decote'])} est excessive.",
+           "Réduire la décote."),
+         K("Décote attractive mais mesurée", "Décote ≤ 20 %", pct(d["decote"]), "≤ 20 %", d["decote"] <= 0.20, False,
+           "La décote reste mesurée.", "La décote dépasse 20 % : transfert de valeur vers les souscripteurs.",
+           "Rapprocher le prix d'émission du cours."),
+         K("Dilution", "Actions nouvelles / actions totales ≤ 25 %", pct(d["dilution"]), "≤ 25 %", d["dilution"] <= 0.25, False,
+           f"La dilution ({pct(d['dilution'])}) est acceptable.", f"La dilution ({pct(d['dilution'])}) est importante.",
+           "Réduire le nombre d'actions nouvelles ou augmenter le prix d'émission.")]
+    obj = f"levée de {fmt(d['montant'], 0)} MAD ({d['parite']}, décote {pct(d['decote'], 0)})"
+    syn = (f"La levée de {fmt(d['montant'], 0)} MAD ({d['parite']}) à {fmt(d['Pe'])} MAD fait passer l'autonomie de {pct(d['aut_av'])} à "
+           f"{pct(d['aut_ap'])} ; le BPA à résultat constant passe de {fmt(d['bpa_av'])} à {fmt(d['bpa_av'] * (1 - d['dilution']))} MAD.")
+    return _compiler(C, syn, obj)
 
 
 def _ipo(d):
-    C = [
-        (d["net"] > 0, True,
-         f"Le produit net pour la société est positif ({fmt(d['net'], 0)} MAD).",
-         "Le produit net pour la société est nul ou négatif.",
-         "Augmenter la part d'actions nouvelles ou réduire les frais."),
-        (d["decote"] <= 0.30, True,
-         f"La décote d'introduction ({pct(d['decote'])}) reste admissible.",
-         f"La décote d'introduction ({pct(d['decote'])}) est excessive.",
-         "Réduire la décote pour ne pas céder trop de valeur aux souscripteurs."),
-        (None if not d.get("per_s") else d["per_impl"] <= d["per_s"], True,
-         f"Le PER implicite ({fmt(d['per_impl'])}) est inférieur au PER sectoriel ({fmt(d.get('per_s') or 0)}).",
-         f"Le PER implicite ({fmt(d['per_impl'])}) dépasse le PER sectoriel ({fmt(d.get('per_s') or 0)}) : le prix paraît élevé.",
-         "Revoir la valorisation ou accroître la décote."),
-        (d["decote"] <= 0.20, False,
-         f"La décote ({pct(d['decote'])}) est dans la pratique courante des introductions.",
-         f"La décote ({pct(d['decote'])}) dépasse 20 %.",
-         "Calibrer la décote entre 10 % et 20 %."),
-        (d["flottant"] >= 0.15, False,
-         f"Le flottant de {pct(d['flottant'])} assure une liquidité correcte au titre.",
-         f"Le flottant de {pct(d['flottant'])} est faible : liquidité limitée et conditions d'admission à vérifier.",
-         "Relever le flottant visé, en le confrontant au minimum exigé par le règlement de la Bourse."),
-        (d["dilution"] <= 0.25, False,
-         f"La dilution des actionnaires actuels ({pct(d['dilution'])}) reste limitée.",
-         f"La dilution des actionnaires actuels ({pct(d['dilution'])}) est importante.",
-         "Augmenter la part de cession par rapport aux actions nouvelles."),
-        (d["aut_ap"] >= 0.30, False,
-         f"L'autonomie financière après introduction ({pct(d['aut_ap'])}) est solide.",
-         f"L'autonomie financière après introduction ({pct(d['aut_ap'])}) reste faible.",
-         "Orienter davantage le produit vers le désendettement."),
-    ]
-    extra = f"Le prix d'offre de {fmt(d['prix'])} MAD correspond à un PER implicite de {fmt(d['per_impl'])}."
-    return _compiler("l'introduction en bourse", C, extra)
+    ps = d.get("per_s")
+    C = [K("Produit net positif", "Produit net de l'augmentation de capital > 0", f"{fmt(d['net'], 0)} MAD", "> 0", d["net"] > 0, True,
+           f"Le produit net de {fmt(d['net'], 0)} MAD finance la société.", "Le produit net est nul ou négatif.",
+           "Accroître la part d'actions nouvelles."),
+         K("Décote d'introduction admissible", "Décote ≤ 30 %", pct(d["decote"]), "≤ 30 %", d["decote"] <= 0.30, True,
+           f"La décote d'introduction ({pct(d['decote'])}) est admissible.", "La décote d'introduction est excessive.",
+           "Réduire la décote."),
+         K("Multiple implicite ≤ secteur", "PER implicite ≤ PER sectoriel", f"{fmt(d['per_impl'])} contre {fmt(ps or 0)}",
+           "≤ PER sectoriel", None if not ps else d["per_impl"] <= ps, True,
+           "Le PER implicite est inférieur à celui du secteur.", "Le PER implicite dépasse celui du secteur.",
+           "Abaisser le prix d'offre."),
+         K("Décote attractive", "Décote ≤ 20 %", pct(d["decote"]), "≤ 20 %", d["decote"] <= 0.20, False,
+           "La décote est mesurée.", "La décote dépasse 20 %.", "Réduire la décote."),
+         K("Flottant suffisant", "Flottant ≥ 15 %", pct(d["flottant"]), "≥ 15 %", d["flottant"] >= 0.15, False,
+           f"Le flottant ({pct(d['flottant'])}) assure la liquidité du titre.", "Le flottant est insuffisant pour la liquidité.",
+           "Relever la taille de l'offre."),
+         K("Dilution", "Dilution ≤ 25 %", pct(d["dilution"]), "≤ 25 %", d["dilution"] <= 0.25, False,
+           f"La dilution ({pct(d['dilution'])}) est acceptable.", f"La dilution ({pct(d['dilution'])}) est importante.",
+           "Réduire la part d'actions nouvelles."),
+         K("Autonomie après opération", "Autonomie après ≥ 30 %", pct(d["aut_ap"]), "≥ 30 %", d["aut_ap"] >= 0.30, False,
+           f"L'autonomie après opération ({pct(d['aut_ap'])}) est solide.", "L'autonomie reste inférieure à 30 %.",
+           "Augmenter la part d'actions nouvelles.")]
+    obj = f"introduction à {fmt(d['prix'])} MAD l'action"
+    syn = (f"Prix d'offre de {fmt(d['prix'])} MAD (PER implicite {fmt(d['per_impl'])}), produit net de {fmt(d['net'], 0)} MAD, "
+           f"flottant de {pct(d['flottant'])} et autonomie portée à {pct(d['aut_ap'])}.")
+    return _compiler(C, syn, obj)
 
 
 def _fa(d):
     part_gw = d["goodwill"] / d["prix"] if d["prix"] else 0
-    C = [
-        (d["relution"] >= 0, True,
-         f"L'opération est relutive de {pct(d['relution'])} pour le bénéfice par action"
-         + (", y compris sans synergies." if d["s_star"] <= 0 else ", grâce aux synergies."),
-         f"L'opération est dilutive de {pct(abs(d['relution']))} pour le bénéfice par action.",
-         f"Obtenir au moins {fmt(max(d['s_star'], 0), 0)} MAD de synergies annuelles avant impôt, ou négocier un prix ou un financement moins dilutif."),
-        (d["end_pf"] <= 2.0, True,
-         f"L'endettement du groupe reste soutenable ({pct(d['end_pf'], 0)} des capitaux propres).",
-         f"L'endettement du groupe atteint {pct(d['end_pf'], 0)} des capitaux propres, niveau critique.",
-         "Réduire la part payée en numéraire ou céder des actifs non stratégiques."),
-        (d["end_pf"] <= 1.5, False,
-         f"L'endettement du groupe ({pct(d['end_pf'], 0)}) est inférieur à 150 %.",
-         f"L'endettement du groupe atteint {pct(d['end_pf'], 0)} des capitaux propres, au-delà du seuil d'analyse de 150 %.",
-         "Remplacer une partie du paiement en numéraire par des titres, au prix d'une dilution plus forte."),
-        (None if d["couv"] is None else d["couv"] >= 2.5, False,
-         f"La couverture des charges financières du groupe ({fmt(d['couv'] or 0)} x) reste confortable.",
-         f"La couverture des charges financières du groupe ({fmt(d['couv'] or 0)} x) est inférieure à 2,5.",
-         "Négocier le coût de la dette d'acquisition ou en réduire le montant."),
-        (d["prime"] <= 0.40, False,
-         f"La prime de contrôle ({pct(d['prime'], 0)}) est dans la fourchette usuelle.",
-         f"La prime de contrôle ({pct(d['prime'], 0)}) est élevée.",
-         "Négocier la prime ou la conditionner à des engagements de performance."),
-        (part_gw <= 0.5, False,
-         f"L'écart d'acquisition représente {pct(part_gw, 0)} du prix : risque de dépréciation limité.",
-         f"L'écart d'acquisition représente {pct(part_gw, 0)} du prix : risque de dépréciation important.",
-         "Mener une revue approfondie des actifs identifiables de la cible (due diligence)."),
-        (None if not d.get("per_s") or d["per_paye"] is None else d["per_paye"] <= d["per_s"] * 1.25, False,
-         f"Le PER payé ({fmt(d['per_paye'] or 0)}) reste proche du multiple sectoriel.",
-         f"Le PER payé ({fmt(d['per_paye'] or 0)}) dépasse nettement le multiple sectoriel ({fmt(d.get('per_s') or 0)}).",
-         "Justifier le prix par des synergies chiffrées ou renégocier."),
-    ]
-    extra = f"Le prix de {fmt(d['prix'], 0)} MAD fait ressortir un écart d'acquisition de {fmt(d['goodwill'], 0)} MAD."
-    return _compiler("l'acquisition", C, extra)
+    ps = d.get("per_s")
+    pp = d["per_paye"]
+    C = [K("Relution du BPA", "BPA pro forma ≥ BPA avant", pct(d["relution"]), "≥ 0 %", d["relution"] >= 0, True,
+           f"L'opération est relutive de {pct(d['relution'])}.",
+           f"L'opération dilue le BPA de {pct(abs(d['relution']))}.",
+           f"Obtenir au moins {fmt(max(d['s_star'], 0), 0)} MAD de synergies annuelles avant impôt (seuil de neutralité)."),
+         K("Endettement pro forma maximal", "Dettes / CP pro forma ≤ 200 %", pct(d["end_pf"], 0), "≤ 200 %", d["end_pf"] <= 2.0, True,
+           f"L'endettement pro forma ({pct(d['end_pf'], 0)}) reste supportable.", f"L'endettement pro forma ({pct(d['end_pf'], 0)}) est excessif.",
+           "Financer davantage par émission d'actions."),
+         K("Endettement pro forma prudent", "Dettes / CP pro forma ≤ 150 %", pct(d["end_pf"], 0), "≤ 150 %", d["end_pf"] <= 1.5, False,
+           "L'endettement pro forma est prudent.", "L'endettement pro forma dépasse 150 %.", "Réduire la part payée en numéraire."),
+         K("Couverture des intérêts pro forma", "Couverture ≥ 2,5 x", "non calculable" if d["couv"] is None else f"{fmt(d['couv'])} x", "≥ 2,5 x",
+           None if d["couv"] is None else d["couv"] >= 2.5, False,
+           f"La couverture des intérêts pro forma ({fmt(d['couv'] or 0)} x) est confortable.", f"La couverture pro forma ({fmt(d['couv'] or 0)} x) est insuffisante.",
+           "Réduire la dette d'acquisition."),
+         K("Prime de contrôle", "Prime ≤ 40 %", pct(d["prime"], 0), "≤ 40 %", d["prime"] <= 0.40, False,
+           f"La prime de contrôle ({pct(d['prime'], 0)}) est raisonnable.", "La prime de contrôle est élevée.", "Négocier le prix."),
+         K("Poids du goodwill", "Goodwill / prix payé ≤ 50 %", pct(part_gw, 0), "≤ 50 %", part_gw <= 0.5, False,
+           "Le goodwill reste modéré.", "Le goodwill pèse plus de 50 % du prix : risque de dépréciation.", "Réexaminer le prix."),
+         K("Multiple payé", "PER payé ≤ 1,25 × PER sectoriel", "non calculable" if pp is None else fmt(pp),
+           "≤ " + fmt((ps or 0) * 1.25), None if not ps or pp is None else pp <= ps * 1.25, False,
+           f"Le PER payé ({fmt(pp or 0)}) est cohérent avec le secteur.", f"Le PER payé ({fmt(pp or 0)}) dépasse nettement celui du secteur.",
+           "Réduire la prime offerte.")]
+    obj = f"acquisition de {d['cible']} pour {fmt(d['prix'], 0)} MAD"
+    syn = (f"Prix de {fmt(d['prix'], 0)} MAD (prime {pct(d['prime'], 0)}), relution du BPA de {pct(d['relution'])}, "
+           f"goodwill de {fmt(d['goodwill'], 0)} MAD et endettement pro forma de {pct(d['end_pf'], 0)}.")
+    return _compiler(C, syn, obj)
 
 
-_BUILDERS = {"emprunt": _emprunt, "augmentation": _augmentation, "ipo": _ipo, "fa": _fa}
+_B = {"emprunt": _emprunt, "augmentation": _augmentation, "ipo": _ipo, "fa": _fa}
 
 
 def calculer(operation, d):
-    return _BUILDERS[operation](d)
+    return _B[operation](d)
+
+
+def tableau_criteres(a):
+    rows = []
+    for c in a["criteres"]:
+        etat = "Non évaluable" if c["ok"] is None else ("Satisfait" if c["ok"] else "Non satisfait")
+        rows.append({"Critère": c["libelle"], "Règle": c["regle"], "Valeur": c["valeur"], "Seuil": c["seuil"],
+                     "Résultat": etat, "Nature": "Bloquant" if c["bloquant"] else "Vigilance"})
+    return pd.DataFrame(rows)
+
+
+def explication_score(a):
+    return (f"Score du scénario = critères satisfaits / critères évalués = {a['n_ok']} / {a['n_eval']} = {fmt(a['score'] * 100, 0)} %. "
+            f"Verdict : « Favorable » si tout est satisfait ; « Favorable sous conditions » si seuls des critères de vigilance échouent ; "
+            f"« Réservé » dès qu'un critère bloquant échoue ({a['nb_bloquants']} critère(s) bloquant(s) non satisfait(s) ici).")
 
 
 def afficher_avis(a):
-    st.subheader("Analyse, avis et recommandation")
-    msg = f"Avis : {a['verdict']}. {a['synthese']}"
-    (st.success if a["verdict"] == "Favorable" else st.warning if a["verdict"] == "Favorable sous conditions" else st.error)(msg)
-    if a["forces"]:
-        st.markdown("**Points favorables**")
-        for t in a["forces"]:
-            st.markdown("- " + t)
-    if a["vigilances"]:
-        st.markdown("**Points de vigilance**")
-        for t in a["vigilances"]:
-            st.markdown("- " + t)
-    st.markdown("**Recommandation**")
+    st.markdown("#### Avis et recommandation")
+    f = {"Favorable": st.success, "Favorable sous conditions": st.warning, "Réservé": st.error}[a["verdict"]]
+    f(f"Avis : {a['verdict']}. {a['synthese']}")
     st.write(a["recommandation"])
-    if a["recos"]:
-        st.markdown("**Conditions et ajustements proposés**")
-        for t in a["recos"]:
-            st.markdown("- " + t)
-    st.caption("Avis établi par règles d'analyse pédagogiques à partir des chiffres saisis : il ne constitue pas un conseil en investissement.")
+    st.markdown("**Comment l'avis est calculé**")
+    st.dataframe(tableau_criteres(a))
+    st.caption(explication_score(a))
