@@ -8,7 +8,7 @@ from PIL import Image
 DOSSIER = Path(__file__).parent / "assets"
 EXTENSIONS = ("jpg", "jpeg", "png", "webp")
 VOILE_SOMBRE = "linear-gradient(180deg, rgba(5,7,11,0.86) 0%, rgba(7,10,16,0.78) 50%, rgba(5,7,11,0.92) 100%)"
-VOILE_CLAIR = "linear-gradient(180deg, rgba(244,240,232,0.66) 0%, rgba(244,240,232,0.58) 50%, rgba(244,240,232,0.74) 100%)"
+VOILE_CLAIR = "linear-gradient(180deg, rgba(244,240,232,0.88) 0%, rgba(244,240,232,0.84) 50%, rgba(244,240,232,0.92) 100%)"
 
 PALETTES = {
     "sombre": dict(
@@ -20,7 +20,7 @@ PALETTES = {
     "clair": dict(
         bg="#F4F0E8", barre="rgba(244,240,232,0.86)", surface="rgba(255,255,255,0.78)", surface2="rgba(255,255,255,0.98)",
         champ="rgba(16,24,38,0.05)", texte="#101826", muet="#586271", trait="rgba(16,24,38,0.15)",
-        accent="#1F4F94", accent2="#A08A5E", bouton="#1F4F94", ombre="0 10px 30px rgba(16,24,38,0.12)",
+        accent="#1F4F94", accent2="#7A6535", bouton="#1F4F94", ombre="0 10px 30px rgba(16,24,38,0.12)",
         survol="rgba(31,79,148,0.10)", op_sombre="0", op_clair="1",
         graphique="none"),
 }
